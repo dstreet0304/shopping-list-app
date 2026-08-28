@@ -164,11 +164,24 @@
     padding: 40px 0;
     font-size: 15px;
   }
+
+  .error-banner {
+    background: #fff1f0;
+    color: var(--danger);
+    border: 1px solid #ffd6d3;
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 13px;
+    margin-bottom: 16px;
+    display: none;
+  }
 </style>
 </head>
 <body>
   <div class="app">
     <h1>🛒 쇼핑 리스트</h1>
+
+    <div id="error-banner" class="error-banner"></div>
 
     <div class="input-row">
       <input type="text" id="item-input" placeholder="살 물건을 입력하세요" maxlength="100">
@@ -184,9 +197,14 @@
     <div id="empty-state" class="empty-state" style="display:none;">아직 담긴 물건이 없어요</div>
   </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 (function () {
-  const STORAGE_KEY = 'shopping-list-items';
+  const SUPABASE_URL = 'https://yrsyauikxzzozsxrtwzv.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_Dxj0BAve8vMthOlKslPoQA_HAxtAcQ-';
+  const TABLE = 'shopping_items';
+
+  const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
   const input = document.getElementById('item-input');
   const addBtn = document.getElementById('add-btn');
@@ -194,21 +212,32 @@
   const countText = document.getElementById('count-text');
   const clearCheckedBtn = document.getElementById('clear-checked');
   const emptyState = document.getElementById('empty-state');
+  const errorBanner = document.getElementById('error-banner');
 
-  function loadItems() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch (e) {
+  let items = [];
+
+  function showError(message) {
+    errorBanner.textContent = message;
+    errorBanner.style.display = 'block';
+  }
+
+  function clearError() {
+    errorBanner.style.display = 'none';
+  }
+
+  async function loadItems() {
+    const { data, error } = await supabaseClient
+      .from(TABLE)
+      .select('*')
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      showError('데이터를 불러오지 못했습니다: ' + error.message);
       return [];
     }
+    clearError();
+    return data;
   }
-
-  function saveItems(items) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-  }
-
-  let items = loadItems();
 
   function render() {
     list.innerHTML = '';
@@ -252,31 +281,76 @@
     countText.textContent = items.length + '개 항목 (' + doneCount + '개 완료)';
   }
 
-  function addItem(text) {
+  async function addItem(text) {
     const trimmed = text.trim();
     if (!trimmed) return;
-    items.push({ id: Date.now().toString() + Math.random().toString(16).slice(2), text: trimmed, done: false });
-    saveItems(items);
+
+    const { data, error } = await supabaseClient
+      .from(TABLE)
+      .insert({ text: trimmed, done: false })
+      .select()
+      .single();
+
+    if (error) {
+      showError('항목을 추가하지 못했습니다: ' + error.message);
+      return;
+    }
+    clearError();
+    items.push(data);
     render();
   }
 
-  function toggleItem(id) {
+  async function toggleItem(id) {
+    const target = items.find(function (i) { return i.id === id; });
+    if (!target) return;
+    const nextDone = !target.done;
+
+    const { error } = await supabaseClient
+      .from(TABLE)
+      .update({ done: nextDone })
+      .eq('id', id);
+
+    if (error) {
+      showError('항목을 변경하지 못했습니다: ' + error.message);
+      return;
+    }
+    clearError();
     items = items.map(function (i) {
-      return i.id === id ? Object.assign({}, i, { done: !i.done }) : i;
+      return i.id === id ? Object.assign({}, i, { done: nextDone }) : i;
     });
-    saveItems(items);
     render();
   }
 
-  function deleteItem(id) {
+  async function deleteItem(id) {
+    const { error } = await supabaseClient
+      .from(TABLE)
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      showError('항목을 삭제하지 못했습니다: ' + error.message);
+      return;
+    }
+    clearError();
     items = items.filter(function (i) { return i.id !== id; });
-    saveItems(items);
     render();
   }
 
-  function clearChecked() {
+  async function clearChecked() {
+    const doneIds = items.filter(function (i) { return i.done; }).map(function (i) { return i.id; });
+    if (doneIds.length === 0) return;
+
+    const { error } = await supabaseClient
+      .from(TABLE)
+      .delete()
+      .in('id', doneIds);
+
+    if (error) {
+      showError('완료된 항목을 삭제하지 못했습니다: ' + error.message);
+      return;
+    }
+    clearError();
     items = items.filter(function (i) { return !i.done; });
-    saveItems(items);
     render();
   }
 
@@ -295,7 +369,10 @@
 
   clearCheckedBtn.addEventListener('click', clearChecked);
 
-  render();
+  (async function init() {
+    items = await loadItems();
+    render();
+  })();
 })();
 </script>
 </body>
